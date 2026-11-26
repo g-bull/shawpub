@@ -7,6 +7,7 @@ mod config;
 use config::Config;
 
 use config::words;
+use config::words::WordMap;
 mod epub;
 mod shaw;
 mod transliterator;
@@ -59,15 +60,47 @@ fn main()  -> Result<(), Box<dyn std::error::Error>>  {
             }
             _ => {
                 eprintln!("Failed to load words from: {}", extra_words_filename);
-            std::process::exit(1);
+                std::process::exit(1);
             }
         };
     }
+    let mut phrases = match config::phrases::load_default() {
+        Ok(phrases_list) => phrases_list,
+        _ => {
+            eprintln!("Failed to load phrases from default phrase list.");
+            std::process::exit(1);
+        }
+    };
+    let extra_phrases_filenames = match cfg.phrases_filenames {
+        Some(value) => value,
+        _ => Vec::<String>::new(),
+    };
+    for extra_phrases_filename in &extra_phrases_filenames {
+        println!("{:#?}", extra_phrases_filename);
+
+        let extra_phrases = match config::phrases::load(extra_phrases_filename) {
+            Ok(phrases_vec) => {
+                phrases.extend(phrases_vec);
+            }
+            _ => {
+                eprintln!("Failed to load phrases from: {}", extra_phrases_filename);
+                std::process::exit(1);
+            }
+        };
+    }
+    println!("Phrase count: {}", phrases.len());
+    //println!("{:#?}", phrases);
 
     let epub_reader = epub::Reader::new(&cfg.input_filename)?;
     let epub_package = epub_reader.get_package();
 
-    let trans = Transliterator::new();
+    let trans = match Transliterator::new(dict, phrases) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("Failed to create tranliterator: {}", error);
+            std::process::exit(1);
+        }
+    };
 
     let items = epub_package.manifest.items;
     for item in items {

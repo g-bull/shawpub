@@ -2,19 +2,365 @@
 // SPDX-FileCopyrightText: 2026 Geoff Bull
 // SPDX-License-Identifier: MIT
 
-pub struct Transliterator {
+use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use smartypants::smartypants;
+//use smartypants::{Backticks, Dashes, SmartyPants};
+
+
+use crate::config::words::WordMap;
+
+use spacy::matcher::PhraseMatcher;
+//use spacy::tokenizer::compile_infix_regex; // or Tokenizer::with_infixes depending on module visibility
+use spacy::tokenizer::{Tokenizer, TokenizerConfig};
+
+
+
+//let b: HashSet<i32> = [3, 4, 5].iter().cloned().collect();
+
+
+pub struct Transliterator<'a> {
+    nlp: spacy::Language,
+    phrase_matcher: PhraseMatcher,
+    dict: WordMap,
+    constructed_words: Vec<String>,
+    unknown_words: Vec<String>,
+    s_follows: HashSet<char>,
+    uhz_follows: HashSet<char>,
+    z_follows: HashSet<char>,
+    consonants: HashSet<char>,
+    contraction_start: HashMap<&'a str, &'a str>,
+    contraction_end: HashMap<&'a str, &'a str>,
 
 }
 
-impl Transliterator {
+impl<'a> Transliterator<'a> {
 
-    pub fn new() -> Self {
-        Self {
+// Fn(&mut Doc, usize, &[Match])
 
+    pub fn new(words: WordMap, phrases: Vec<String>) -> Result<Self, Box<dyn std::error::Error>> {
+
+        let  s_follows: HashSet<char> = ['𐑐', '𐑑', '𐑒', '𐑓', '𐑔'].iter().cloned().collect();
+        let  uhz_follows: HashSet<char> = ['𐑕', '𐑖', '𐑗', '𐑟', '𐑠', '𐑡'].iter().cloned().collect();
+        let  z_follows: HashSet<char> = ['𐑚', '𐑛', '𐑜', '𐑝', '𐑞', '𐑙', '𐑤', '𐑥', '𐑯', '𐑸', '𐑹', '𐑺', '𐑻', '𐑼', '𐑽'].iter().cloned().collect();
+        let  consonants: HashSet<char> = [&s_follows, &uhz_follows, &z_follows]
+            .into_iter().flatten().copied().collect(); // Union of the three sets.
+        // These chars never end a word (except for initialisms): '𐑣', '𐑢', '𐑘', '𐑮'.
+
+
+
+        let mut nlp = spacy::load_with("models/en_core_web_sm",
+                                &vec!["parser", "lemmatizer", "textcat"])?;
+        // Define the phrase to match
+        let phrase_patterns: Vec<spacy::Doc> = phrases.iter().map(|phrase| nlp.make_doc(phrase)).collect::<Vec<_>>();
+        let mut phrase_matcher  = PhraseMatcher::with_attr(nlp.vocab(), spacy::attrs::LOWER);
+
+        let add_span_callback = Arc::new(|doc: &mut spacy::Doc, match_index: usize, matches: &[spacy::matcher::Match]| {
+            let current_match = &matches[match_index];
+            println!("Matched at index {}: {:?}", match_index, current_match);
+            
+        });
+        phrase_matcher.add_with_callback("phrases", &phrase_patterns, add_span_callback).unwrap();
+        // unwrap() is safe because because add_with_callback() will not return an error with attrs::LOWER
+            
+        // Contractions that need special treatment since the separate words are not as they appear in the dictionary
+        let contraction_start =  HashMap::from([
+            ("ai", "𐑱"), ("ca", "𐑒𐑭"), ("do", "𐑛𐑴"), ("does", "𐑛𐑳𐑟"), 
+            ("did", "𐑛𐑦𐑛"), ("sha", "𐑖𐑭"), ("wo", "𐑢𐑴"), ("y'", "𐑘")
+        ]);
+
+        let contraction_end = HashMap::from([
+            ("n't", "𐑯𐑑"), ("all", "𐑷𐑤"), ("'ve", "𐑝"), ("'ll", "𐑤"), ("'m", "𐑥"), ("'d", "𐑛"),
+                                    ("'re", "𐑼")
+        ]);
+
+        // Common prefixes and suffixes used in new coinings
+        let prefixes=  HashMap::from([
+            ("anti", "𐑨𐑯𐑑𐑦"),
+            ("counter", "𐑒𐑬𐑯𐑑𐑼"),
+            ("de", "𐑛𐑰"),
+            ("dis", "𐑛𐑦𐑕"),
+            ("esque", "𐑧𐑕𐑒"),
+            ("hyper", "𐑣𐑲𐑐𐑼"),
+            ("hypo", "𐑣𐑲𐑐𐑴"),
+            ("mega", "𐑥𐑧𐑜𐑩"),
+            ("meta", "𐑥𐑧𐑑𐑩"),
+            ("micro", "𐑥𐑲𐑒𐑮𐑴"),
+            ("multi", "𐑥𐑳𐑤𐑑𐑦"),
+            ("mis", "𐑥𐑦𐑕"),
+            ("neuro", "𐑯𐑘𐑫𐑼𐑴"),
+            ("non", "𐑯𐑪𐑯"),
+            ("o'er", "𐑴𐑼"),
+            ("out", "𐑬𐑑"),
+            ("over", "𐑴𐑝𐑼"),
+            ("poly", "𐑐𐑪𐑤𐑦"),
+            ("post", "𐑐𐑴𐑕𐑑"),
+            ("pre", "𐑐𐑮𐑰"),
+            ("pro", "𐑐𐑮𐑴"),
+            ("pseudo", "𐑕𐑿𐑛𐑴"),
+            ("re", "𐑮𐑰"),
+            ("sub", "𐑕𐑳𐑚"),
+            ("super", "𐑕𐑵𐑐𐑼"),
+            ("ultra", "𐑳𐑤𐑑𐑮𐑩"),
+            ("un", "𐑳𐑯"),
+            ("under", "𐑳𐑯𐑛𐑼")
+        ]);
+                              
+    let suffixes=  HashMap::from([
+        ("able", "𐑩𐑚𐑩𐑤"),
+        ("bound", "𐑚𐑬𐑯𐑛"),
+        ("ful", "𐑓𐑩𐑤"),
+        ("hood", "𐑣𐑫𐑛"),
+        ("ish", "𐑦𐑖"),
+        ("ism", "𐑦𐑟𐑩𐑥"),
+        ("less", "𐑤𐑩𐑕"),
+        ("like", "𐑤𐑲𐑒"),
+        ("ness", "𐑯𐑩𐑕"),
+    ]);
+    // affixes = prefixes | suffixes
+    let affixes: HashMap<_, _> = prefixes
+        .iter()
+        .chain(suffixes.iter())
+        .map(|(k, v)| (k.clone(), v.clone())) // Or .map(|(&k, &v)| (k, v)) for Copy types
+        .collect();
+
+
+    // Words that sometimes change spelling before 'to'
+    let have_to =  HashMap::from([
+        ("have", "𐑣𐑨𐑓"),
+        ("has", "𐑣𐑨𐑕")
+    ]);
+    let vbd_to =  HashMap::from([
+        ("used", "𐑿𐑕𐑑"),
+        ("unused", "𐑳𐑯𐑿𐑕𐑑"),
+        ("supposed", "𐑕𐑩𐑐𐑴𐑕𐑑")
+    ]);
+    //before_to = have_to | vbd_to
+    let before_to: HashMap<_, _> = have_to
+        .iter()
+        .chain(vbd_to.iter())
+        .map(|(k, v)| (k.clone(), v.clone())) // Or .map(|(&k, &v)| (k, v)) for Copy types
+        .collect();
+
+    // Suffixes that follow numerals in ordinal numbers
+    let ordinal_suffixes =  HashMap::from([
+        ("st", "𐑕𐑑"),
+        ("nd", "𐑯𐑛"),
+        ("rd", "𐑮𐑛"),
+        ("th", "𐑔"),
+        ("s", "𐑟")
+    ]);
+
+    // Customise the spaCy tokeniser to ensure that initial and final dashes and dashes between words aren't stuck to one
+    // of the surrounding words
+
+    // 1. Extract the existing patterns and rules from nlp.tokenizer
+    let [prefix, suffix, infix, token_match, url_match] = nlp.tokenizer.patterns();
+
+    // 2. Append `-` as an alternative to the existing infix regex
+    let updated_prefix = match prefix {
+        Some(existing) if !existing.is_empty() => Some(format!("{}|{existing}", r#"^[-–—]+"#)),
+        _ => Some("-|–|—".to_string()),
+    };
+
+    let updated_suffix = match suffix {
+        Some(existing) if !existing.is_empty() => Some(format!("{}|{existing}", r#"[-–—]+$"#)),
+        _ => Some("-|–|—".to_string()),
+    };
+
+    let updated_infix = match infix {
+        //Some(existing) if !existing.is_empty() => Some(format!("-|—|{existing}")),
+        Some(existing) if !existing.is_empty() => Some(format!("{}|{existing}", r#"[.,?!:;\-–—"~\(\)\[\]﻿—]+"#)),
+        _ => Some("-|–|—".to_string()),
+    };
+    //println!("updated_suffix {:#?}", updated_suffix);
+    //\u{feff}
+
+    // 3. Build a new TokenizerConfig preserving all other rules & patterns
+    let cfg = TokenizerConfig {
+        prefix: updated_prefix, //prefix.map(str::to_owned),
+        suffix: updated_suffix, //suffix.map(str::to_owned),
+        infix: updated_infix,
+        token_match: token_match.map(str::to_owned),
+        url_match: url_match.map(str::to_owned),
+        rules: nlp.tokenizer.rules().clone(),
+        faster_heuristics: true,
+    };
+
+    // 4. Replace nlp.tokenizer using the shared Vocab
+    nlp.tokenizer = Tokenizer::new(Arc::clone(nlp.tokenizer.vocab()), cfg)?;
+
+    //  // Verify
+    // let doc = nlp.call("This- -is -a- well?known, state–of—the—art system  inference﻿—that .")?;
+    // let tokens: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+
+    // eprint!("{:#?}", tokens);
+ 
+        Ok(Self {
+            nlp: nlp,
+            phrase_matcher: phrase_matcher,
+            dict: words,
+            constructed_words: Vec::<String>::new(),
+            unknown_words: Vec::<String>::new(),
+            s_follows: s_follows,
+            uhz_follows: uhz_follows,
+            z_follows: z_follows,
+            consonants: consonants,
+            contraction_start: contraction_start,
+            contraction_end: contraction_end,
+
+        })
+
+    }
+/*
+    /// Render entities as an HTML fragment.
+    pub fn render_ents(doc: &spacy::Doc) -> String {
+        let text = doc.text();
+        let mut out = String::new();
+        let mut last = 0usize;
+        for e in doc.ents() {
+            let a = doc.tokens[e.start()].byte_idx;
+            let t = &doc.tokens[e.end() - 1];
+            let b = t.byte_idx + t.byte_len;
+            let label = e.label_();
+            out.push_str(&format!(
+                "<mark class=\"entity\" style=\"background: {}; padding: 0.45em 0.6em; margin: 0 0.25em; line-height: 1; border-radius: 0.35em;\">{}<span style=\"font-size: 0.8em; font-weight: bold; line-height: 1; border-radius: 0.35em; vertical-align: middle; margin-left: 0.5rem\">{}</span></mark>",
+                default_color(label),
+                esc(&text[a..b]),
+                esc(label)
+            ));
+            last = b;
         }
+        out.push_str(&esc(&text[last..]).replace('\n', "\n<br>"));
+        out.push_str("</div>");
+        out
+    }
+    */
+
+    // Tokenise and tag the text using spaCy as doc
+    fn tokenise(&self, text: &str) -> spacy::Doc {
+
+        let doc = self.nlp.make_doc(text);
+
+        let ents = doc.ents();
+
+        // Expand person entities to include titles and take initial 'the' out of entity names
+        let titles: HashSet<&str> = [
+            "archbishop", "archdeacon",
+            "baron", "baroness", "bishop",
+            "captain", "count", "countess", "cpt",
+            "dame", "deacon", "doctor", "dr.", "dr", "duchess", "duke",
+            "earl", "emperor", "empress",
+            "gov.", "gov", "governor",
+            "justice",
+            "king",
+            "lady", "lord",
+            "marchioness", "marquess", "marquis", "miss", "missus", "mister", "mistress",
+            "mr.", "mr", "mrs.", "mrs", "ms.", "ms", "mx.", "mx",
+            "pope", "pres.", "pres", "president", "prince", "princess", "prof.", "prof", "professor",
+            "queen",
+            "rev.", "rev", "reverend",
+            "saint", "sen.", "sen", "senator", "sir", "st.", "st",
+            "viscount", "viscountess"
+        ].iter().cloned().collect();
+                    
+        let mut last = 0usize;
+        let new_ents = Vec::<spacy::Span>::new();
+        for mut ent in doc.ents() {
+            let a = doc.tokens[ent.start()].byte_idx;
+            let t = &doc.tokens[ent.end() - 1];
+            let b = t.byte_idx + t.byte_len; 
+            last = b;
+            let label = ent.label_();
+            // Only check for title if it's a person and not the first token
+            if label == "PERSON".to_string() && ent.start() != 0 {
+                let prev_token = doc.tokens[ent.start() - 1].clone();
+
+                let txt = &doc.text()[t.byte_idx .. t.byte_idx + t.byte_len];
+                println!("PERSON: \"{}\"", txt);
+
+                /*
+                if prev_token.lower_ in titles:
+                    new_ent = Span(doc, ent.start - 1, ent.end, label=ent.label)
+                    new_ents.append(new_ent)
+                else:
+                    new_ents.append(ent)
+                */
+                //new_ents.append(ent);              
+            }
+/* 
+            elif ent.label_ in self.namer_dot_ents:
+                if doc[ent.start].lower_ == "the":
+                    new_ent = Span(doc, ent.start + 1, ent.end, label=ent.label)
+                    new_ents.append(new_ent)
+                else:
+                    new_ents.append(ent)
+            else:
+                new_ents.append(ent)
+
+ */            
+            else {
+                //new_ents.append(ent);                              
+            }
+        }
+        // filtered_ents = filter_spans(new_ents)
+        //    doc.ents = tuple(filtered_ents)
+
+
+
+        doc
     }
 
+    fn convert(&self, doc: spacy::Doc) -> String {
+        //println!("{:#?}", doc.to_json());
+
+        let mut result = String::new();
+
+        for t in doc.iter() {
+            /*
+            println!(
+                "{:>3} >>{:<20}<< ws={:?} stop={} num={} url={}",
+                t.idx(),
+                t.lower_(),
+                t.whitespace(),
+                t.is_stop(),
+                t.like_num(),
+                t.like_url()
+            );
+            */
+
+            if t.text().chars().all(char::is_alphabetic) {
+                let constructed_warning: String = "⚠️".to_string();
+
+                let r = match self.dict.get(t.lower_())  {
+                    Some(word_vec) => { 
+                        let s = word_vec.first().unwrap().shaw.clone();
+                        s + t.whitespace()
+                    },
+                    None =>  t.text().to_string() + "⛔" + t.whitespace()
+
+                };
+                result.push_str(&r);
+            }
+            else {
+                let r = t.text().to_string() + t.whitespace();
+                result.push_str(&r)
+            }
+
+        }
+
+        
+        result
+        
+    }
+
+            
     pub fn transliterate(&self, text : String)  -> String {
-        text.to_uppercase()
+        //println!("{}", text);
+        let doc = self.tokenise(&text);
+        let result = self.convert(doc);
+        smartypants(&result)
     }
 }

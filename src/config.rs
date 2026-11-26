@@ -11,7 +11,7 @@ use std::path::Path;
 use pub_fields::pub_fields;
 
 pub mod words;
-//pub mod phrases;
+pub mod phrases;
 
 const XML_LANG: &str = "en-Shaw"; // sets xml-lang and dc:language
 
@@ -19,6 +19,7 @@ const XML_LANG: &str = "en-Shaw"; // sets xml-lang and dc:language
 #[derive(Deserialize)]
 #[pub_fields]
 pub struct Config {
+    
     input_filename: String, // relative to config file
     output_dir: String,  // relative to config file
 

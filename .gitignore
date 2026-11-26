@@ -25,4 +25,6 @@ rustc-ice-*.txt
 
 
 *code-workspace
+models/en_core_web_sm
 junk
+
