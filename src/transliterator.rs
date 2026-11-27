@@ -6,6 +6,9 @@ use std::collections::HashSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use std::sync::LazyLock;
+use regex::Regex;
+
 use smartypants::smartypants;
 //use smartypants::{Backticks, Dashes, SmartyPants};
 
@@ -17,6 +20,9 @@ use spacy::matcher::PhraseMatcher;
 use spacy::tokenizer::{Tokenizer, TokenizerConfig};
 
 
+static ORDINAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?i)([0-9]+(?:[, .]?[0-9]+)*)(st|nd|rd|th|s)$").unwrap()
+});
 
 //let b: HashSet<i32> = [3, 4, 5].iter().cloned().collect();
 
@@ -33,6 +39,14 @@ pub struct Transliterator<'a> {
     consonants: HashSet<char>,
     contraction_start: HashMap<&'a str, &'a str>,
     contraction_end: HashMap<&'a str, &'a str>,
+    prefixes: HashMap<&'a str, &'a str>,
+    suffixes: HashMap<&'a str, &'a str>,
+    affixes: HashMap<&'a str, &'a str>,
+    ordinal_suffixes: HashMap<&'a str, &'a str>,
+    // Words that sometimes change spelling before 'to'
+    have_to: HashMap<&'a str, &'a str>,
+    vbd_to: HashMap<&'a str, &'a str>,
+    before_to: HashMap<&'a str, &'a str>,
 
 }
 
@@ -138,13 +152,13 @@ impl<'a> Transliterator<'a> {
         ("supposed", "𐑕𐑩𐑐𐑴𐑕𐑑")
     ]);
     //before_to = have_to | vbd_to
-    let before_to: HashMap<_, _> = have_to
+    let before_to = have_to
         .iter()
         .chain(vbd_to.iter())
         .map(|(k, v)| (k.clone(), v.clone())) // Or .map(|(&k, &v)| (k, v)) for Copy types
         .collect();
-
     // Suffixes that follow numerals in ordinal numbers
+
     let ordinal_suffixes =  HashMap::from([
         ("st", "𐑕𐑑"),
         ("nd", "𐑯𐑛"),
@@ -210,7 +224,13 @@ impl<'a> Transliterator<'a> {
             consonants: consonants,
             contraction_start: contraction_start,
             contraction_end: contraction_end,
-
+            prefixes: prefixes,
+            suffixes: suffixes,
+            affixes: affixes,
+            ordinal_suffixes: ordinal_suffixes,
+            have_to: have_to,
+            vbd_to: vbd_to,
+            before_to: before_to,
         })
 
     }
@@ -367,22 +387,69 @@ impl<'a> Transliterator<'a> {
         None
     }
 
-    fn convert(&self, doc: spacy::Doc) -> String {
+    // Convert verbs that change pronunciation before 'to',
+    // e.g. 'have to', 'used to', 'supposed to'
+    fn convert_verbs_before_to(&self, 
+        doc: &spacy::Doc,
+        t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+        if t.i() < doc.len() - 1 {
+            if let Some(before) = self.before_to.get(t.lower_()) {
+                println!("B4: {} -> {before}", t.lower_());
+                let c = doc.tokens[t.i() + 1].clone();
+                let nxt = &doc.text()[c.byte_idx .. c.byte_idx + c.byte_len];
+                if nxt == "to" {
+
+                    // 'have' only changes pronunciation where 'have to' means 'must'
+                    if let Some(have_or_has) = self.have_to.get(t.lower_()) {  
+                        println!("have_or_has: {}", have_or_has);
+                        if t.i() < doc.len() - 2 {
+                            let oc = doc.tokens[t.i() + 2].clone();
+                            let obj = &doc.text()[oc.byte_idx .. oc.byte_idx + oc.byte_len];
+                            let tag = doc.vocab().strings.get_or_empty(oc.tag);
+                            println!("HERE {} to {} : \"{}\" : \"{}\"", t.lower_(), obj, tag, t.tag_() );
+                        }
+                        return Some("FIXME".to_string());
+                    }
+                    else {
+                        println!("{} -> {:#?}", t.lower_(), self.have_to.get(t.lower_()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn convert_ordinal_suffixes(&self, t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+
+        if let Some(caps) = ORDINAL_RE.captures(&t.lower_()) {
+            let number_part = &caps[1];
+            let suffix_part = &caps[2];
+            let suffix = self.ordinal_suffixes.get(suffix_part).unwrap();
+            return Some(number_part.to_string() + suffix + t.whitespace());
+        }
+        None  
+    }
+        fn convert(&self, doc: spacy::Doc) -> String {
         //println!("{:#?}", doc.to_json());
 
         let mut result = String::new();
 
         for t in doc.iter() {
             if let Some(r) = self.convert_contraction_start(&doc, &t) {
-                println!("{}: {r}", t.lower_());
                 result.push_str(&r);
             }
             else if let Some(r) = self.convert_contraction_end(&doc, &t, result.chars().last()) {
-                println!("{}: {r}", t.lower_());
                 result.push_str(&r);
             }
             else if let Some(r) = self.convert_posessives(&t, result.chars().last()) {
-                println!("{}: {r}", t.lower_());
+                result.push_str(&r);
+            }
+            // else if let Some(r) = self.convert_verbs_before_to(&doc, &t) {
+            //     println!("FIXME!");
+            // }
+            else if let Some(r) = self.convert_ordinal_suffixes(&t) {
                 result.push_str(&r);
             }
             else {
@@ -394,7 +461,7 @@ impl<'a> Transliterator<'a> {
             if let Some(val) = self.contraction_start.get(t_low) {
                 if t.i() < doc.len() - 1 {
                     
-                    println!("{t_low}: {val}");
+                    //println!("{t_low}: {val}");
                 }
             }
 
