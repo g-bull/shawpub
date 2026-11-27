@@ -111,9 +111,25 @@ fn main()  -> Result<(), Box<dyn std::error::Error>>  {
                 eprintln!("Failed to load content from: {}", item.href);
                 std::process::exit(1);
             };
-            let content = String::from_utf8(bytes.clone())?;
+            //let content = String::from_utf8(bytes.clone())?;
             //println!("{}", content);
+                let content = r#"
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Hidden Title</title>
+            <meta name="description" content="Hidden Meta">
+            <style>.hidden { display: none; }</style>
+        </head>
+        <body>
+            <script>console.log("Hidden Script");</script>
+            <p>doesn't didn't can't I've we'll Sara's Bob's Geoff's James's</p>
+        </body>
+        </html>
+    "#.to_string();
+
             let text = shaw::html2shaw(&content, trans);
+            println!("{}", content);
             println!("{}", text);
             break;
         }

@@ -313,23 +313,90 @@ impl<'a> Transliterator<'a> {
         doc
     }
 
+    fn convert_contraction_start(&self, 
+        doc: &spacy::Doc,
+        t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+        if t.i() < doc.len() - 1 {
+            if let Some(start) = self.contraction_start.get(t.lower_()) {
+                let c = doc.tokens[t.i() + 1].clone();
+                let nxt = &doc.text()[c.byte_idx .. c.byte_idx + c.byte_len];
+                if let Some(_) = self.contraction_end.get(nxt) {  
+                    return Some(start.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn convert_contraction_end(&self, 
+        doc: &spacy::Doc,
+        t: &spacy::doc::Token<'_>,
+        last : Option<char>)
+    -> Option<String> {
+        if let Some(end) = self.contraction_end.get(t.lower_()) {
+            let mut prefix = "";
+            if let Some(c) = last {
+                if self.consonants.contains(&c) {
+                    if *end != "𐑼" {
+                        prefix = "𐑩";
+                    }
+                }
+            }
+            return Some(prefix.to_string() + *end + t.whitespace());
+        }
+        None
+    }
+
+    fn convert_posessives(&self, 
+        t: &spacy::doc::Token<'_>,
+        last : Option<char>)
+    -> Option<String> {
+        if t.lower_() == "'s"  {
+            if let Some(c) = last {
+                let mut suffix = "𐑟";
+                if self.s_follows.contains(&c) {
+                    suffix = "S";
+                }
+                else if self.uhz_follows.contains(&c) {
+                    suffix = "𐑩𐑟";
+                }
+                return Some(suffix.to_string() + t.whitespace());
+            }
+        }
+        None
+    }
+
     fn convert(&self, doc: spacy::Doc) -> String {
         //println!("{:#?}", doc.to_json());
 
         let mut result = String::new();
 
         for t in doc.iter() {
-            /*
-            println!(
-                "{:>3} >>{:<20}<< ws={:?} stop={} num={} url={}",
-                t.idx(),
-                t.lower_(),
-                t.whitespace(),
-                t.is_stop(),
-                t.like_num(),
-                t.like_url()
-            );
-            */
+            if let Some(r) = self.convert_contraction_start(&doc, &t) {
+                println!("{}: {r}", t.lower_());
+                result.push_str(&r);
+            }
+            else if let Some(r) = self.convert_contraction_end(&doc, &t, result.chars().last()) {
+                println!("{}: {r}", t.lower_());
+                result.push_str(&r);
+            }
+            else if let Some(r) = self.convert_posessives(&t, result.chars().last()) {
+                println!("{}: {r}", t.lower_());
+                result.push_str(&r);
+            }
+            else {
+
+
+
+            let t_low = t.lower_();
+
+            if let Some(val) = self.contraction_start.get(t_low) {
+                if t.i() < doc.len() - 1 {
+                    
+                    println!("{t_low}: {val}");
+                }
+            }
 
             if t.text().chars().all(char::is_alphabetic) {
                 let constructed_warning: String = "⚠️".to_string();
@@ -350,7 +417,7 @@ impl<'a> Transliterator<'a> {
             }
 
         }
-
+        }
         
         result
         
