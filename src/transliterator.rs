@@ -497,8 +497,66 @@ impl<'a> Transliterator<'a> {
     }
 
 
-        fn convert(&self, doc: spacy::Doc) -> String {
-        //println!("{:#?}", doc.to_json());
+    fn convert_constructed_plural(&self, t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+        let constructed_warning: String = "⚠️".to_string();
+
+        None  
+    }
+
+    fn convert_constructed_affixes(&self, t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+        let constructed_warning: String = "⚠️".to_string();
+
+        // Try to construct a match using common prefixes and suffixes
+        // and include a warning symbol to aid proof reading
+        for j in self.affixes.keys() {
+            let mut prefix = "";
+            let mut suffix = "";
+            let mut target_word= String::new();
+            if t.lower_().starts_with(*j) 
+            && self.prefixes.contains_key(*j)
+            {
+                prefix = self.prefixes.get(j).unwrap();
+                suffix = "";
+                let len_j = j.chars().count();
+                // The target word is the token with the latin prefix removed 
+                let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
+                target_word = t.lower_()[idx..].to_string();
+            }
+            else if t.lower_().ends_with(*j) 
+            && self.suffixes.contains_key(*j)
+            {
+                prefix = "";
+                suffix = self.prefixes.get(j).unwrap();
+                let len_j = j.chars().count();
+                // The target word is the token with the latin prefix removed 
+                let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
+                target_word = t.lower_()[..idx].to_string();
+            }
+            else {
+                continue;
+            }
+            if let Some(word_vec) = self.dict.get(&target_word) {
+
+                for w in word_vec {
+                    if t.ent_iob_() == "B"
+                    && self.namer_dot_ents.contains(t.ent_type_())
+                    && !w.shaw.starts_with('⸰') {
+                        prefix  = "·";
+                    }
+                    //let val: String = (prefix.to_string() + &w.shaw + suffix).clone();
+                    //let key = t.lower_();
+                    //self.constructed_words.insert(key, &val);
+                    let s: String = prefix.to_string() + &w.shaw + suffix + &constructed_warning + t.whitespace();
+                    return Some(s);
+                }
+            }
+        }
+        None  
+    }
+
+    fn convert(&self, doc: spacy::Doc) -> String {
 
         let mut result = String::new();
 
@@ -521,60 +579,16 @@ impl<'a> Transliterator<'a> {
             else if let Some(r) = self.convert_dictionionary_match(&t) {
                 result.push_str(&r);              
             }
+            else if let Some(r) = self.convert_constructed_plural(&t) {
+                result.push_str(&r);              
+            }
+            else if let Some(r) = self.convert_constructed_affixes(&t) {
+                result.push_str(&r);              
+            }
             else {
                 // Apply additional tests where there is still no match
                 let mut found : bool = false;
 
-                let constructed_warning: String = "⚠️".to_string();
-
-                // Try to construct a match using common prefixes and suffixes
-                // and include a warning symbol to aid proof reading
-                for j in self.affixes.keys() {
-                    let mut prefix = "";
-                    let mut suffix = "";
-                    let mut target_word= String::new();
-                    if t.lower_().starts_with(*j) 
-                    && self.prefixes.contains_key(*j)
-                    {
-                        prefix = self.prefixes.get(j).unwrap();
-                        suffix = "";
-                        let len_j = j.chars().count();
-                        // The target word is the token with the latin prefix removed 
-                        let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
-                        target_word = t.lower_()[idx..].to_string();
-                    }
-                    else if t.lower_().ends_with(*j) 
-                    && self.suffixes.contains_key(*j)
-                    {
-                        prefix = "";
-                        suffix = self.prefixes.get(j).unwrap();
-                        let len_j = j.chars().count();
-                        // The target word is the token with the latin prefix removed 
-                        let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
-                        target_word = t.lower_()[..idx].to_string();
-                    }
-                    else {
-                        continue;
-                    }
-                    if let Some(word_vec) = self.dict.get(&target_word) {
-                        found = true;
-                        for w in word_vec {
-                            if t.ent_iob_() == "B"
-                            && self.namer_dot_ents.contains(t.ent_type_())
-                            && !w.shaw.starts_with('⸰') {
-                                prefix  = "·";
-                            }
-                            let s: String = prefix.to_string() + &w.shaw + suffix + &constructed_warning + t.whitespace();
-                            result.push_str(&s);
-                            let val: String = (prefix.to_string() + &w.shaw + suffix).clone();
-                            let key = t.lower_();
-                            //self.constructed_words.insert(key, &val);
-                            break;
-                        }
-
-                    }
-
-                }
                 // Try to construct plurals if not expressly included in the ReadLex, e.g. plurals of proper names.
 
                     let r = match self.dict.get(t.lower_())  {
