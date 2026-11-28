@@ -31,8 +31,9 @@ pub struct Transliterator<'a> {
     nlp: spacy::Language,
     phrase_matcher: PhraseMatcher,
     dict: WordMap,
-    constructed_words: Vec<String>,
-    unknown_words: Vec<String>,
+    constructed_words: HashMap<&'a str, &'a str>,
+    unknown_words: HashSet<&'a str>,
+    namer_dot_ents: HashSet<&'a str>,
     s_follows: HashSet<char>,
     uhz_follows: HashSet<char>,
     z_follows: HashSet<char>,
@@ -167,6 +168,10 @@ impl<'a> Transliterator<'a> {
         ("s", "𐑟")
     ]);
 
+    
+    let namer_dot_ents: HashSet<&str> = ["PERSON", "FAC", "ORG", "GPE", "LOC", "PRODUCT", "EVENT", "WORK_OF_ART", "LAW"].iter().cloned().collect();
+
+
     // Customise the spaCy tokeniser to ensure that initial and final dashes and dashes between words aren't stuck to one
     // of the surrounding words
 
@@ -216,8 +221,9 @@ impl<'a> Transliterator<'a> {
             nlp: nlp,
             phrase_matcher: phrase_matcher,
             dict: words,
-            constructed_words: Vec::<String>::new(),
-            unknown_words: Vec::<String>::new(),
+            constructed_words: HashMap::<&'a str, &'a str>::new(),
+            unknown_words: HashSet::<&'a str>::new(),
+            namer_dot_ents: namer_dot_ents,
             s_follows: s_follows,
             uhz_follows: uhz_follows,
             z_follows: z_follows,
@@ -393,6 +399,7 @@ impl<'a> Transliterator<'a> {
         doc: &spacy::Doc,
         t: &spacy::doc::Token<'_>)
     -> Option<String> {
+        let fixme = Some("FIXME".to_string());
         if t.i() < doc.len() - 1 {
             if let Some(before) = self.before_to.get(t.lower_()) {
                 println!("B4: {} -> {before}", t.lower_());
@@ -408,11 +415,13 @@ impl<'a> Transliterator<'a> {
                             let obj = &doc.text()[oc.byte_idx .. oc.byte_idx + oc.byte_len];
                             let tag = doc.vocab().strings.get_or_empty(oc.tag);
                             println!("HERE {} to {} : \"{}\" : \"{}\"", t.lower_(), obj, tag, t.tag_() );
+                            return fixme;
                         }
-                        return Some("FIXME".to_string());
-                    }
+                        return fixme;
+                        }
                     else {
                         println!("{} -> {:#?}", t.lower_(), self.have_to.get(t.lower_()));
+                        return fixme;
                     }
                 }
             }
@@ -431,6 +440,63 @@ impl<'a> Transliterator<'a> {
         }
         None  
     }
+
+    fn convert_dictionionary_match(&self, t: &spacy::doc::Token<'_>)
+    -> Option<String> {
+        if let Some(word_vec) = self.dict.get(t.lower_())  {
+
+            // Loop through the words in the ReadLex and look for matches, and only apply the namer dot to the first word
+            // in a name (or not at all for initialisms marked with ⸰)
+            for w in word_vec {
+                // FIXME the three if conditions can be combined!
+                if w.tag == t.tag_() {
+                    // Match the part of speech for heteronyms
+                    let mut prefix = "";
+
+                    if t.ent_iob_() == "B" 
+                        && self.namer_dot_ents.contains(t.ent_iob_())
+                        && !(w.shaw.starts_with('⸰'))
+                    {
+                        prefix = "·";
+                    }
+                    let s: String = prefix.to_string() + &w.shaw + t.whitespace();
+                    return Some(s);
+                }
+                else if ((w.tag == "NN" || w.tag == "0") && t.tag_() == "NNP") 
+                    || ((w.tag == "NNS" || w.tag == "0") && t.tag_() == "NNPS")
+                {
+                    // For any proper nouns not in the ReadLex, match if an identical common noun exists
+                    let mut prefix = "";
+                    
+                    if t.ent_iob_() == "B" 
+                        && self.namer_dot_ents.contains(t.ent_iob_())
+                        && !(w.shaw.starts_with('⸰'))
+                    {
+                        prefix = "·";
+                    }
+                    let s: String = prefix.to_string() + &w.shaw + t.whitespace();
+                    return Some(s);
+                }
+                else if w.tag == "0" {
+                    // Match words with only one pronunciation
+                    let mut prefix = "";
+
+                    if t.ent_iob_() == "B" 
+                        && self.namer_dot_ents.contains(t.ent_iob_())
+                        && !(w.shaw.starts_with('⸰'))
+                    {
+                        prefix = "·";
+                    }
+                    
+                    let s: String = prefix.to_string() + &w.shaw + t.whitespace();
+                    return Some(s);
+                }                
+            }
+        }
+        None
+    }
+
+
         fn convert(&self, doc: spacy::Doc) -> String {
         //println!("{:#?}", doc.to_json());
 
@@ -452,38 +518,82 @@ impl<'a> Transliterator<'a> {
             else if let Some(r) = self.convert_ordinal_suffixes(&t) {
                 result.push_str(&r);
             }
-            else {
-
-
-
-            let t_low = t.lower_();
-
-            if let Some(val) = self.contraction_start.get(t_low) {
-                if t.i() < doc.len() - 1 {
-                    
-                    //println!("{t_low}: {val}");
-                }
+            else if let Some(r) = self.convert_dictionionary_match(&t) {
+                result.push_str(&r);              
             }
+            else {
+                // Apply additional tests where there is still no match
+                let mut found : bool = false;
 
-            if t.text().chars().all(char::is_alphabetic) {
                 let constructed_warning: String = "⚠️".to_string();
 
-                let r = match self.dict.get(t.lower_())  {
-                    Some(word_vec) => { 
-                        let s = word_vec.first().unwrap().shaw.clone();
-                        s + t.whitespace()
-                    },
-                    None =>  t.text().to_string() + "⛔" + t.whitespace()
+                // Try to construct a match using common prefixes and suffixes
+                // and include a warning symbol to aid proof reading
+                for j in self.affixes.keys() {
+                    let mut prefix = "";
+                    let mut suffix = "";
+                    let mut target_word= String::new();
+                    if t.lower_().starts_with(*j) 
+                    && self.prefixes.contains_key(*j)
+                    {
+                        prefix = self.prefixes.get(j).unwrap();
+                        suffix = "";
+                        let len_j = j.chars().count();
+                        // The target word is the token with the latin prefix removed 
+                        let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
+                        target_word = t.lower_()[idx..].to_string();
+                    }
+                    else if t.lower_().ends_with(*j) 
+                    && self.suffixes.contains_key(*j)
+                    {
+                        prefix = "";
+                        suffix = self.prefixes.get(j).unwrap();
+                        let len_j = j.chars().count();
+                        // The target word is the token with the latin prefix removed 
+                        let idx = t.lower_().char_indices().skip(len_j).next().unwrap().0;
+                        target_word = t.lower_()[..idx].to_string();
+                    }
+                    else {
+                        continue;
+                    }
+                    if let Some(word_vec) = self.dict.get(&target_word) {
+                        found = true;
+                        for w in word_vec {
+                            if t.ent_iob_() == "B"
+                            && self.namer_dot_ents.contains(t.ent_type_())
+                            && !w.shaw.starts_with('⸰') {
+                                prefix  = "·";
+                            }
+                            let s: String = prefix.to_string() + &w.shaw + suffix + &constructed_warning + t.whitespace();
+                            result.push_str(&s);
+                            let val: String = (prefix.to_string() + &w.shaw + suffix).clone();
+                            let key = t.lower_();
+                            //self.constructed_words.insert(key, &val);
+                            break;
+                        }
 
-                };
-                result.push_str(&r);
-            }
-            else {
-                let r = t.text().to_string() + t.whitespace();
-                result.push_str(&r)
-            }
+                    }
 
-        }
+                }
+                // Try to construct plurals if not expressly included in the ReadLex, e.g. plurals of proper names.
+
+                    let r = match self.dict.get(t.lower_())  {
+                        Some(word_vec) => { 
+                            let s = word_vec.first().unwrap().shaw.clone();
+                            s + t.whitespace()
+                        },
+                        None =>  t.text().to_string() + "⛔" + t.whitespace()
+
+                    };
+                    result.push_str(&r);
+                if t.text().chars().all(char::is_alphabetic) {
+                }
+                else {
+                    let r = t.text().to_string() + t.whitespace();
+                    result.push_str(&r)
+                }
+
+            }
         }
         
         result
