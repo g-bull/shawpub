@@ -399,7 +399,7 @@ impl<'a> Transliterator<'a> {
         doc: &spacy::Doc,
         t: &spacy::doc::Token<'_>)
     -> Option<String> {
-        let fixme = Some("FIXME".to_string());
+
         if t.i() < doc.len() - 1 {
             if let Some(before) = self.before_to.get(t.lower_()) {
                 println!("B4: {} -> {before}", t.lower_());
@@ -415,13 +415,13 @@ impl<'a> Transliterator<'a> {
                             let obj = &doc.text()[oc.byte_idx .. oc.byte_idx + oc.byte_len];
                             let tag = doc.vocab().strings.get_or_empty(oc.tag);
                             println!("HERE {} to {} : \"{}\" : \"{}\"", t.lower_(), obj, tag, t.tag_() );
-                            return fixme;
+                            return Some("FIXME:1".to_string());
                         }
-                        return fixme;
+                        return Some("FIXME:2".to_string());
                         }
                     else {
                         println!("{} -> {:#?}", t.lower_(), self.have_to.get(t.lower_()));
-                        return fixme;
+                        return Some("FIXME:3".to_string());
                     }
                 }
             }
@@ -603,9 +603,9 @@ impl<'a> Transliterator<'a> {
             else if let Some(r) = self.convert_posessives(&t, result.chars().last()) {
                 result.push_str(&r);
             }
-            // else if let Some(r) = self.convert_verbs_before_to(&doc, &t) {
-            //     println!("FIXME!");
-            // }
+            else if let Some(r) = self.convert_verbs_before_to(&doc, &t) {
+                result.push_str(&r);
+            }
             else if let Some(r) = self.convert_ordinal_suffixes(&t) {
                 result.push_str(&r);
             }
@@ -619,20 +619,11 @@ impl<'a> Transliterator<'a> {
                 result.push_str(&r);              
             }
             else {
-                // Apply additional tests where there is still no match
-
-                // Try to construct plurals if not expressly included in the ReadLex, e.g. plurals of proper names.
-
-                    let r = match self.dict.get(t.lower_())  {
-                        Some(word_vec) => { 
-                            let s = word_vec.first().unwrap().shaw.clone();
-                            s + t.whitespace()
-                        },
-                        None =>  t.text().to_string() + "⛔" + t.whitespace()
-
-                    };
-                    result.push_str(&r);
+                // No match, do not convert the word
                 if t.text().chars().all(char::is_alphabetic) {
+                    let r = t.text().to_string()+ "⛔" + t.whitespace();
+                    result.push_str(&r);
+                    // FIXME update unknown words list
                 }
                 else {
                     let r = t.text().to_string() + t.whitespace();
