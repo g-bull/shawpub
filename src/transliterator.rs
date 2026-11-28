@@ -36,7 +36,6 @@ pub struct Transliterator<'a> {
     namer_dot_ents: HashSet<&'a str>,
     s_follows: HashSet<char>,
     uhz_follows: HashSet<char>,
-    z_follows: HashSet<char>,
     consonants: HashSet<char>,
     contraction_start: HashMap<&'a str, &'a str>,
     contraction_end: HashMap<&'a str, &'a str>,
@@ -226,7 +225,6 @@ impl<'a> Transliterator<'a> {
             namer_dot_ents: namer_dot_ents,
             s_follows: s_follows,
             uhz_follows: uhz_follows,
-            z_follows: z_follows,
             consonants: consonants,
             contraction_start: contraction_start,
             contraction_end: contraction_end,
@@ -399,29 +397,40 @@ impl<'a> Transliterator<'a> {
         doc: &spacy::Doc,
         t: &spacy::doc::Token<'_>)
     -> Option<String> {
+        /*
+        # Convert verbs that change pronunciation before 'to', e.g. 'have to', 'used to', 'supposed to'
+        elif token.lower_ in self.before_to and token.i < len(doc) - 1 and doc[token.i + 1].lower_ == "to":
+            # 'have' only changes pronunciation where 'have to' means 'must'
+            if token.lower_ in self.have_to and doc[token.i + 2].tag_ in ["VB", "VBP"]:
+                text_split_shaw += self.have_to[token.lower_] + token.whitespace_
+            # 'used', 'supposed' etc. only change pronunciation in the past tense, not past participle
+            elif token.lower_ in self.vbd_to and token.tag_ in ["VBD", "VBN", "."]:
+                text_split_shaw += self.vbd_to[token.lower_] + token.whitespace_
+
+         */
 
         if t.i() < doc.len() - 1 {
             if let Some(before) = self.before_to.get(t.lower_()) {
-                println!("B4: {} -> {before}", t.lower_());
                 let c = doc.tokens[t.i() + 1].clone();
                 let nxt = &doc.text()[c.byte_idx .. c.byte_idx + c.byte_len];
                 if nxt == "to" {
-
                     // 'have' only changes pronunciation where 'have to' means 'must'
                     if let Some(have_or_has) = self.have_to.get(t.lower_()) {  
-                        println!("have_or_has: {}", have_or_has);
                         if t.i() < doc.len() - 2 {
                             let oc = doc.tokens[t.i() + 2].clone();
                             let obj = &doc.text()[oc.byte_idx .. oc.byte_idx + oc.byte_len];
                             let tag = doc.vocab().strings.get_or_empty(oc.tag);
-                            println!("HERE {} to {} : \"{}\" : \"{}\"", t.lower_(), obj, tag, t.tag_() );
-                            return Some("FIXME:1".to_string());
+                            //if token.lower_ in self.have_to and doc[token.i + 2].tag_ in ["VB", "VBP"]:
+                            if tag == "VB" || tag == "VBP" {
+                                return Some(have_or_has.to_string() + t.whitespace());
+                            }
                         }
-                        return Some("FIXME:2".to_string());
-                        }
-                    else {
-                        println!("{} -> {:#?}", t.lower_(), self.have_to.get(t.lower_()));
-                        return Some("FIXME:3".to_string());
+                    }
+                    // 'used', 'supposed' etc. only change pronunciation in the past tense, not past participle
+                    else if let Some(vbd) = self.vbd_to.get(t.lower_()){
+                        if t.tag_() == "VBD" ||  t.tag_() =="VBN" || t.tag_() == "." {
+                            return Some(vbd.to_string() + t.whitespace())
+                        } 
                     }
                 }
             }
