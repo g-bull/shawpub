@@ -501,7 +501,40 @@ impl<'a> Transliterator<'a> {
     -> Option<String> {
         let constructed_warning: String = "⚠️".to_string();
 
-        None  
+        if t.lower_().ends_with("s") {
+            // target_word is token without final 's'
+            let target_word: String = match t.lower_().char_indices().next_back() {
+                Some((idx, _)) => t.lower_()[..idx].to_string(),
+                None => String::new(), // Handles empty strings - can't happen
+            };
+            if let Some(word_vec) = self.dict.get(&target_word) {
+                for w in word_vec {
+                    let mut prefix = "";
+                    let mut suffix = "";
+
+                    let last_shaw = w.shaw.chars().last().unwrap();
+
+                    if self.s_follows.contains(&last_shaw) {
+                        suffix = "𐑕";
+                    }
+                    else if self.uhz_follows.contains(&last_shaw) {
+                        suffix = "𐑩𐑟";
+                    }
+                    else {
+                        suffix = "𐑟";                    
+                    }
+                    if t.ent_iob_() == "B" && self.namer_dot_ents.contains(t.ent_type_())
+                    && w.shaw.starts_with("⸰") {
+                        prefix = "·";
+                    }
+                    // FIXME - why do we just accept the first possibility?
+                    // FIXME - update list of constructed words
+                    let s: String = prefix.to_string() + &w.shaw + suffix + &constructed_warning + t.whitespace();
+                    return Some(s);
+                }
+            }
+        }
+        None 
     }
 
     fn convert_constructed_affixes(&self, t: &spacy::doc::Token<'_>)
@@ -587,7 +620,6 @@ impl<'a> Transliterator<'a> {
             }
             else {
                 // Apply additional tests where there is still no match
-                let mut found : bool = false;
 
                 // Try to construct plurals if not expressly included in the ReadLex, e.g. plurals of proper names.
 
